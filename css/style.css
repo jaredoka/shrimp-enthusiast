@@ -738,6 +738,32 @@ footer p {
   pointer-events: none;
 }
 
+.cart-unavailable-note {
+  background: #fce8e8;
+  color: #8b1a1a;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-bottom: 14px;
+}
+
+.cart-item.unavailable {
+  opacity: 0.55;
+}
+
+.cart-item-unavailable-note {
+  color: #8b1a1a;
+  font-size: 12px;
+  font-weight: 500;
+  margin-top: 2px;
+}
+
+#cartCheckoutBtn.is-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
 /* ── RESPONSIVE ── */
 @media (max-width: 860px) {
   nav { padding: 14px 24px; }
