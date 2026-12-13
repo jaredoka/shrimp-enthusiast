@@ -54,7 +54,7 @@ A static e-commerce website for a neocaridina shrimp breeding business based in 
 - Implementing a hero slideshow with CSS `transform: translateX()`, touch swipe detection, auto-rotation with user-pause awareness, and dot/variety-bar navigation
 - Creating a real-time search overlay that filters results dynamically, handles keyboard shortcuts (Escape to close), and resolves relative paths from subdirectories
 - Writing a product sorting system that reorders DOM elements by price using `data-*` attributes
-- Building a stock availability system with a centralized config file (`stock.js`) that syncs badges and disables add-to-cart across multiple pages
+- Building a stock availability system edited through a browser CMS (`/admin/`, Sveltia CMS + Preview Workflow): per-product availability files are validated and aggregated at deploy time, badges and add-to-cart state sync across pages, and SEO structured data is regenerated to match — no code editing required to toggle stock
 - Escaping HTML entities in user-facing cart output to prevent XSS injection from manipulated localStorage data
 
 ### Deployment & DevOps
@@ -91,7 +91,13 @@ Website/
 │   ├── shared.js             # Analytics, nav, search, cart, stock rendering
 │   ├── main.js               # Homepage slideshow logic
 │   ├── shop.js               # Shop sorting controls
-│   └── stock.js              # Centralized stock availability config
+│   └── (stock data lives in data/, fetched by shared.js)
+├── data/
+│   ├── stock.json            # Generated aggregate availability (do not hand-edit)
+│   └── stock/<slug>.json     # Per-product availability — CMS source of truth
+├── admin/                    # Sveltia CMS (/admin/) for editing stock in the browser
+├── scripts/
+│   └── sync-stock.mjs        # Validates stock data, aggregates it, syncs JSON-LD
 ├── varieties/
 │   ├── red-cherry.html
 │   ├── blue-cherry.html
@@ -104,7 +110,7 @@ Website/
 
 ## Run Locally
 
-No build step required — just HTML, CSS, and JS.
+No build step required for local development — just HTML, CSS, and JS (stock data is committed in `data/stock.json`). In production, Cloudflare Pages runs `node scripts/sync-stock.mjs` as its build command to regenerate stock data and SEO availability from the per-product files.
 
 ```bash
 git clone https://github.com/jaredoka/shrimp-enthusiast.git
@@ -129,7 +135,9 @@ The `main` branch is always production — Cloudflare Pages auto-deploys it to [
 - For larger changes (new pages, redesigns, risky refactors), use a **feature branch + Pull Request** for a review checkpoint before merging.
 - Cloudflare Pages creates a preview deployment for every PR automatically.
 
-### Everyday updates (stock, prices, quick fixes)
+### Everyday updates (prices, quick fixes)
+
+**Stock availability is edited in the browser at `/admin/`** — see `docs/STOCK-CMS.md` for the editor guide and one-time setup checklist (Cloudflare build command, sign-in Worker). Developers editing `data/stock/*.json` by hand must run `node scripts/sync-stock.mjs` and commit the generated `data/stock.json` + JSON-LD changes.
 
 ```bash
 git checkout main && git pull origin main
@@ -147,7 +155,7 @@ Cloudflare Pages serves `.js` and `.css` with `Cache-Control: max-age=14400` and
 
 Because of that, asset URLs carry a version string, e.g. `js/shared.js?v=20261024`.
 
-**If you edit `css/style.css` or anything in `js/`, bump that date in every HTML page before pushing.** Changes to HTML, prices, or the `STOCK` values in `js/stock.js` that don't affect the file's code still need the bump if `stock.js` itself changed. A simple find-and-replace of `?v=20261024` across the repo is enough.
+**If you edit `css/style.css` or anything in `js/`, bump that date in every HTML page before pushing.** Stock data (`data/stock.json`) is exempt: `shared.js` fetches it with `cache: 'no-store'`, so CMS stock toggles take effect without any version bump. A simple find-and-replace of the `?v=` date across the repo is enough for CSS/JS.
 
 ### Larger changes (feature branch + PR)
 

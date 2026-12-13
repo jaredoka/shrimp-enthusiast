@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://unpkg.com/@sveltia/cms/schema/sveltia-cms.json
+#
+# Shrimp Enthusiast — Sveltia CMS configuration
+# Editors: see docs/STOCK-CMS.md before changing anything here.
+#
+# Auth: until the Sveltia CMS Authenticator Worker is deployed, editors sign
+# in with a fine-grained GitHub personal access token (Contents + Pull
+# requests, read/write, this repository only). Once the Worker is live, add
+#   base_url: https://YOUR-AUTH-WORKER-URL
+# under backend (below) and remove the token method — see docs/STOCK-CMS.md.
+
+backend:
+  name: github
+  repo: jaredoka/shrimp-enthusiast
+  branch: main
+
+site_url: https://shrimpenthusiast.com
+display_url: https://shrimpenthusiast.com
+
+# Preview Workflow: saving commits to a draft branch and opens a pull
+# request; Cloudflare Pages builds a deploy preview of the whole site;
+# Publish merges the PR to main. Nothing goes live before Publish.
+publish_mode: preview
+
+collections:
+  - name: stock
+    label: Product Availability
+    label_singular: Product
+    icon: inventory_2
+    folder: data/stock
+    format: json
+    # Fixed catalogue: editors can only flip availability on existing
+    # products. Adding a product is a developer task (new page + data file
+    # + one entry in scripts/sync-stock.mjs EXPECTED_PRODUCTS).
+    create: false
+    delete: false
+    duplicate: false
+    identifier_field: product
+    summary: "{{product}}"
+    preview_path: "/shop.html"
+    fields:
+      - name: product
+        label: Product
+        widget: string
+        required: true
+        readonly: true
+        hint: "Product name — do not rename. To add a new product, ask the web developer."
+      - name: in_stock
+        label: Available
+        widget: boolean
+        required: true
+        default: true
+        hint: "Turn ON if customers can buy this product. Turn OFF when it is out of stock."

@@ -17,6 +17,35 @@
   gtag('config', GA_ID);
 })();
 
+// ── Stock Data ──
+// Source of truth: data/stock/<slug>.json per product (edited via /admin/ CMS).
+// scripts/sync-stock.mjs aggregates them into data/stock.json at build time.
+// Fetched fresh (no-store) so stock changes never hide behind the JS cache.
+// Fail-closed: while loading or on error, nothing counts as available —
+// better to block a sale briefly than sell shrimp that may not exist.
+var STOCK_DATA = null;
+var stockState = 'loading'; // 'loading' | 'loaded' | 'failed'
+var stockReady = fetch(
+  (window.location.pathname.indexOf('/varieties/') !== -1 ? '../' : '') + 'data/stock.json',
+  { cache: 'no-store' }
+).then(function(resp) {
+  if (!resp.ok) throw new Error('stock.json HTTP ' + resp.status);
+  return resp.json();
+}).then(function(data) {
+  STOCK_DATA = data;
+  stockState = 'loaded';
+  return data;
+}).catch(function(err) {
+  console.error('Stock data failed to load; purchasing disabled until it does.', err);
+  STOCK_DATA = null;
+  stockState = 'failed';
+  return null;
+});
+window.__stockReady = stockReady;
+window.__isProductAvailable = function(slug) {
+  return stockState === 'loaded' && !!STOCK_DATA && STOCK_DATA[slug] === true;
+};
+
 // ── Scroll Reveal ──
 (function() {
   var reveals = document.querySelectorAll('.reveal');
@@ -67,15 +96,17 @@
   var input = document.getElementById('searchInput');
   var results = document.getElementById('searchResults');
   var btn = document.getElementById('searchBtn');
-  var stock = (typeof STOCK !== 'undefined') ? STOCK : null;
-
   if (!overlay || !input || !results || !btn) return;
 
   function isAvailable(v) {
-    return !stock || stock[v.slug] !== false;
+    return window.__isProductAvailable(v.slug);
   }
 
   function render(items) {
+    if (stockState === 'loading') {
+      results.innerHTML = '<div class="search-no-results">Checking availability…</div>';
+      return;
+    }
     if (items.length === 0) {
       results.innerHTML = '<div class="search-no-results">No varieties found</div>';
       return;
@@ -87,10 +118,20 @@
     }).join('');
   }
 
+  function refreshSearch() {
+    var q = input.value.toLowerCase().trim();
+    render(varieties.filter(function(v) {
+      return isAvailable(v) && (!q || v.name.toLowerCase().indexOf(q) !== -1);
+    }));
+  }
+
   btn.addEventListener('click', function() {
     overlay.classList.add('open');
     input.value = '';
-    render(varieties.filter(isAvailable));
+    refreshSearch();
+    stockReady.then(function() {
+      if (overlay.classList.contains('open')) refreshSearch();
+    });
     setTimeout(function() { input.focus(); }, 50);
   });
 
@@ -102,13 +143,7 @@
     if (e.key === 'Escape') overlay.classList.remove('open');
   });
 
-  input.addEventListener('input', function() {
-    var q = input.value.toLowerCase().trim();
-    if (!q) { render(varieties.filter(isAvailable)); return; }
-    render(varieties.filter(function(v) {
-      return isAvailable(v) && v.name.toLowerCase().indexOf(q) !== -1;
-    }));
-  });
+  input.addEventListener('input', refreshSearch);
 })();
 
 // ── Cart System ──
@@ -121,6 +156,7 @@ var Cart = (function() {
   }
   function saveCart(cart) { localStorage.setItem(STORAGE_KEY, JSON.stringify(cart)); }
   function addItem(name, slug, price, qty, color) {
+    if (!window.__isProductAvailable(slug)) return false;
     var cart = getCart();
     var existing = null;
     for (var i = 0; i < cart.length; i++) {
@@ -164,19 +200,38 @@ var Cart = (function() {
       return;
     }
 
+    var unavailable = {};
+    var hasUnavailable = false;
+    cart.forEach(function(item) {
+      if (!window.__isProductAvailable(item.slug)) {
+        unavailable[item.slug] = true;
+        hasUnavailable = true;
+      }
+    });
+
     var html = '';
+    if (hasUnavailable) {
+      html += '<div class="cart-unavailable-note">' +
+        (stockState === 'loaded'
+          ? 'One or more items are no longer available. Please remove them to check out.'
+          : 'Checking availability… please wait a moment.') +
+        '</div>';
+    }
     cart.forEach(function(item) {
       var subtotal = (item.price * item.qty).toFixed(2);
-      html += '<div class="cart-item">' +
+      var itemUnavailable = !!unavailable[item.slug];
+      var btnDisabled = itemUnavailable ? ' disabled' : '';
+      html += '<div class="cart-item' + (itemUnavailable ? ' unavailable' : '') + '">' +
         '<span class="cart-item-dot" style="background:' + esc(item.color) + '"></span>' +
         '<div class="cart-item-info">' +
           '<div class="cart-item-name">' + esc(item.name) + '</div>' +
           '<div class="cart-item-detail">BND $' + item.price.toFixed(2) + ' each</div>' +
+          (itemUnavailable ? '<div class="cart-item-unavailable-note">No longer available</div>' : '') +
         '</div>' +
         '<div class="cart-item-qty">' +
-          '<button class="cart-item-qty-btn" data-slug="' + esc(item.slug) + '" data-delta="-1">&#8722;</button>' +
+          '<button class="cart-item-qty-btn" data-slug="' + esc(item.slug) + '" data-delta="-1"' + btnDisabled + '>&#8722;</button>' +
           '<span>' + item.qty + '</span>' +
-          '<button class="cart-item-qty-btn" data-slug="' + esc(item.slug) + '" data-delta="1">&#43;</button>' +
+          '<button class="cart-item-qty-btn" data-slug="' + esc(item.slug) + '" data-delta="1"' + btnDisabled + '>&#43;</button>' +
         '</div>' +
         '<span class="cart-item-price">$' + subtotal + '</span>' +
         '<button class="cart-item-remove" data-slug="' + esc(item.slug) + '" aria-label="Remove">' +
@@ -196,6 +251,14 @@ var Cart = (function() {
     msg += '\n\nCould you confirm availability? Thank you!';
     msg += '\n\n(Ordered from shrimpenthusiast.com)';
     checkoutBtn.href = 'https://wa.me/6738740667?text=' + encodeURIComponent(msg);
+    if (hasUnavailable) {
+      checkoutBtn.removeAttribute('href');
+      checkoutBtn.classList.add('is-disabled');
+      checkoutBtn.setAttribute('aria-disabled', 'true');
+    } else {
+      checkoutBtn.classList.remove('is-disabled');
+      checkoutBtn.removeAttribute('aria-disabled');
+    }
 
     // Qty +/- buttons
     itemsEl.querySelectorAll('.cart-item-qty-btn').forEach(function(btn) {
@@ -248,7 +311,7 @@ Cart.updateBadge();
 // ── GA4: checkout click (WhatsApp handoff) ──
 document.addEventListener('click', function(e) {
   var btn = e.target.closest && e.target.closest('#cartCheckoutBtn');
-  if (!btn || typeof window.gtag !== 'function') return;
+  if (!btn || btn.classList.contains('is-disabled') || typeof window.gtag !== 'function') return;
   var cart = Cart.getCart();
   var total = cart.reduce(function(sum, item) { return sum + item.price * item.qty; }, 0);
   window.gtag('event', 'begin_checkout', {
@@ -261,47 +324,53 @@ document.addEventListener('click', function(e) {
 });
 
 // ── Stock Status ──
-// Stock is configured in js/stock.js — edit that file to toggle availability.
+// Availability comes from data/stock.json (see Stock Data above). Anything
+// not explicitly in stock — unknown slug, out of stock, or data failed to
+// load — renders as unavailable and cannot be purchased.
 document.addEventListener('DOMContentLoaded', function() {
-  if (typeof STOCK === 'undefined') return;
-
-  // Shop page: inject badge into each product card
-  document.querySelectorAll('.shop-card').forEach(function(card) {
-    var href = card.getAttribute('href');
-    if (!href) return;
-    var slug = href.replace('varieties/', '').replace('.html', '');
-    if (!(slug in STOCK)) return;
-    var inStock = STOCK[slug];
-    var badge = document.createElement('span');
-    badge.className = 'stock-badge ' + (inStock ? 'in-stock' : 'out-of-stock');
-    badge.textContent = inStock ? 'Available' : 'Out of Stock';
-    var body = card.querySelector('.shop-card-body');
-    if (body) body.insertBefore(badge, body.firstChild);
-    if (!inStock) card.classList.add('out-of-stock');
-  });
-
-  // Variety page: inject badge into order card, disable add-to-cart if out of stock
-  var orderCard = document.querySelector('.order-card');
-  if (orderCard) {
-    var slug = window.location.pathname.split('/').pop().replace('.html', '');
-    if (!(slug in STOCK)) return;
-    var inStock = STOCK[slug];
-    var badge = document.createElement('span');
-    badge.className = 'stock-badge ' + (inStock ? 'in-stock' : 'out-of-stock');
-    badge.textContent = inStock ? 'Available' : 'Out of Stock';
-    badge.style.marginBottom = '16px';
-    orderCard.insertBefore(badge, orderCard.firstChild);
-    if (!inStock) {
-      orderCard.classList.add('out-of-stock');
-      var addBtn = document.getElementById('addCartBtn');
-      if (addBtn) {
-        addBtn.disabled = true;
-        addBtn.textContent = 'Out of Stock';
-      }
-      var qtyMinus = document.getElementById('qtyMinus');
-      var qtyPlus = document.getElementById('qtyPlus');
-      if (qtyMinus) qtyMinus.disabled = true;
-      if (qtyPlus) qtyPlus.disabled = true;
+  stockReady.then(function() {
+    function badgeFor(inStock) {
+      var badge = document.createElement('span');
+      badge.className = 'stock-badge ' + (inStock ? 'in-stock' : 'out-of-stock');
+      badge.textContent = inStock ? 'Available' : (stockState === 'loaded' ? 'Out of Stock' : 'Unavailable');
+      return badge;
     }
-  }
+
+    // Shop page: inject badge into each product card
+    document.querySelectorAll('.shop-card').forEach(function(card) {
+      var href = card.getAttribute('href');
+      if (!href) return;
+      var slug = href.replace('varieties/', '').replace('.html', '');
+      var inStock = window.__isProductAvailable(slug);
+      var badge = badgeFor(inStock);
+      var body = card.querySelector('.shop-card-body');
+      if (body) body.insertBefore(badge, body.firstChild);
+      if (!inStock) card.classList.add('out-of-stock');
+    });
+
+    // Variety page: inject badge into order card, disable add-to-cart if unavailable
+    var orderCard = document.querySelector('.order-card');
+    if (orderCard) {
+      var slug = window.location.pathname.split('/').pop().replace('.html', '');
+      var inStock = window.__isProductAvailable(slug);
+      var badge = badgeFor(inStock);
+      badge.style.marginBottom = '16px';
+      orderCard.insertBefore(badge, orderCard.firstChild);
+      if (!inStock) {
+        orderCard.classList.add('out-of-stock');
+        var addBtn = document.getElementById('addCartBtn');
+        if (addBtn) {
+          addBtn.disabled = true;
+          addBtn.textContent = 'Out of Stock';
+        }
+        var qtyMinus = document.getElementById('qtyMinus');
+        var qtyPlus = document.getElementById('qtyPlus');
+        if (qtyMinus) qtyMinus.disabled = true;
+        if (qtyPlus) qtyPlus.disabled = true;
+      }
+    }
+
+    // Re-render the cart now that availability is known (stale items, checkout state)
+    Cart.renderCart();
+  });
 });
